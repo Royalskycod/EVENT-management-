@@ -1,0 +1,169 @@
+#Python Code
+import mysql.connector
+from mysql.connector import Error
+# get_connection() — Opens and returns a fresh MySQL connection
+def get_connection():
+    try:
+        connection = mysql.connector.connect(
+            host     = "localhost",
+            user     = "root",
+            password = "****",        # Your MySQL root password
+            database = "event_mgmt"
+        )
+        if connection.is_connected():
+            return connection
+    except Error as e:
+        print(f"[DB ERROR] Could not connect: {e}")
+        return None
+# get_cursor() — Returns a dictionary cursor
+# dictionary=True means each row is a dict: row['event_name']
+def get_cursor(connection):
+    return connection.cursor(dictionary=True)
+# close_connection() — Safely closes an open connection
+def close_connection(connection):
+    if connection and connection.is_connected():
+        connection.close()
+if __name__ == "__main__":
+    conn = get_connection()
+    if conn:
+        print("[SUCCESS] Connected to event_mgmt database!")
+        close_connection(conn)
+    else:
+        print("[FAILURE] Check credentials in db_connect.py")
+from db_connect import get_connection, get_cursor, close_connection
+# nn SECTION A: ADMIN LOGIN
+def verify_admin(username, password):
+    # Returns True if credentials match the admin table
+    conn = get_connection()
+    if not conn: return False
+    cursor = get_cursor(conn)
+    # %s placeholders prevent SQL Injection attacks
+    query = "SELECT * FROM admin WHERE username=%s AND password=%s"
+    cursor.execute(query, (username, password))
+    result = cursor.fetchone()     # fetchone() returns one row or None
+    close_connection(conn)
+    return result is not None     # True if a matching row was found
+# nn SECTION B: EVENTS 
+def create_event(event_name, event_date, venue, event_time):
+    conn = get_connection()
+    if not conn: return False
+    cursor = get_cursor(conn)
+    query = ("INSERT INTO events "
+             "(event_name, event_date, venue, event_time) "
+             "VALUES (%s, %s, %s, %s)")
+    try:
+        cursor.execute(query, (event_name, event_date, venue, event_time))
+        conn.commit()        # Saves the change permanently
+        return True
+    except Exception as e:
+        print(f"[ERROR] create_event: {e}")
+        conn.rollback()     # Undoes any partial change on error
+        return False
+    finally:
+        close_connection(conn) # Always runs — even if error occurs
+def get_all_events():
+    conn = get_connection()
+    if not conn: return []
+    cursor = get_cursor(conn)
+    cursor.execute("SELECT * FROM events ORDER BY event_date")
+    events = cursor.fetchall() # fetchall() returns all matching rows
+    close_connection(conn)
+    return events
+def search_events(keyword):
+    conn = get_connection()
+    if not conn: return []
+    cursor = get_cursor(conn)
+    # LIKE with % wildcards matches partial strings
+    query = "SELECT * FROM events WHERE event_name LIKE %s OR venue LIKE %s"
+    cursor.execute(query, (f"%{keyword}%", f"%{keyword}%"))
+    results = cursor.fetchall()
+    close_connection(conn)
+    return results
+def update_event(event_id, event_name, event_date, venue, event_time):
+    conn = get_connection()
+    if not conn: return False
+    cursor = get_cursor(conn)
+    query = ("UPDATE events SET event_name=%s, event_date=%s, "
+             "venue=%s, event_time=%s WHERE event_id=%s")
+    try:
+        cursor.execute(query, (event_name, event_date, venue, event_time,
+event_id))
+        conn.commit()
+        return True
+    except Exception as e:
+        conn.rollback()
+        return False
+    finally:
+        close_connection(conn)
+def delete_event(event_id):
+    conn = get_connection()
+    if not conn: return False
+    cursor = get_cursor(conn)
+    try:
+        # ON DELETE CASCADE auto-removes linked participants and results
+        cursor.execute("DELETE FROM events WHERE event_id=%s", (event_id,))
+        conn.commit()
+        return True
+    except Exception as e:
+        conn.rollback()
+        return False
+    finally:
+# nn SECTION C: PARTICIPANTS nnnnnnnnnnnnnnnnnnnnnnnnnnnnnn
+def register_participant(name, event_id, phone):
+    conn = get_connection()
+    if not conn: return False
+    cursor = get_cursor(conn)
+    query = "INSERT INTO participants (name, event_id, phone) VALUES (%s,%s,%s)"
+    try:
+        cursor.execute(query, (name, event_id, phone))
+        conn.commit()
+        return True
+    except Exception as e:
+        conn.rollback()
+        return False
+    finally:
+        close_connection(conn)
+def get_all_participants():
+    conn = get_connection()
+    if not conn: return []
+    cursor = get_cursor(conn)
+    # JOIN shows event names instead of raw IDs
+    query = ("SELECT p.participant_id, p.name, e.event_name, p.phone "
+             "FROM participants p "
+             "JOIN events e ON p.event_id = e.event_id "
+             "ORDER BY e.event_name")
+    cursor.execute(query)
+    return cursor.fetchall()
+
+#MYSQL code
+-- Create and use the database
+CREATE DATABASE IF NOT EXISTS event_mgmt;
+USE event_mgmt;-- Table 1: admin
+CREATE TABLE IF NOT EXISTS admin (
+    admin_id INT AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(50) NOT NULL UNIQUE,
+    password VARCHAR(100) NOT NULL
+);
+INSERT INTO admin (username, password) VALUES ('admin', 'admin123');-- Table 2: events
+CREATE TABLE IF NOT EXISTS events (
+    event_id INT AUTO_INCREMENT PRIMARY KEY,
+    event_name VARCHAR(100) NOT NULL,
+    event_date DATE         NOT NULL,
+    venue     VARCHAR(150) NOT NULL,
+    event_time TIME         NOT NULL
+);-- Table 3: participants (FK to events)
+CREATE TABLE IF NOT EXISTS participants (
+    participant_id INT AUTO_INCREMENT PRIMARY KEY,
+    name         VARCHAR(100) NOT NULL,
+    event_id     INT         NOT NULL,
+    phone         VARCHAR(15) NOT NULL,
+    FOREIGN KEY (event_id) REFERENCES events(event_id)
+        ON DELETE CASCADE
+);-- Table 4: results (one winner per event)
+CREATE TABLE IF NOT EXISTS results (
+    result_id INT AUTO_INCREMENT PRIMARY KEY,
+    event_id    INT         NOT NULL UNIQUE,
+    winner_name VARCHAR(100) NOT NULL,
+    FOREIGN KEY (event_id) REFERENCES events(event_id)
+        ON DELETE CASCADE
+);
